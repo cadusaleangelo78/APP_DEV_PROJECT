@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
@@ -19,10 +18,9 @@ class TrackFlowApp extends StatefulWidget {
 }
 
 class _TrackFlowAppState extends State<TrackFlowApp> {
-  final TrackFlowApi _api = TrackFlowApi();
+  final TrackFlowApi _api = TrackFlowApi(localOnly: true);
   TrackFlowUser? _user;
   bool _loading = true;
-  bool _showOnboarding = false;
   String? _startupError;
   ThemeMode _themeMode = ThemeMode.system;
 
@@ -34,65 +32,14 @@ class _TrackFlowAppState extends State<TrackFlowApp> {
 
   Future<void> _initialize() async {
     try {
-      final preferencesFuture = SharedPreferences.getInstance();
-      await _api.restoreSession();
-      if (_api.hasSession) {
-        try {
-          final response = await _api.settings();
-          _user =
-              TrackFlowUser.fromJson(response['user'] as Map<String, dynamic>);
-          _themeMode = _parseThemeMode((response['settings']
-              as Map<String, dynamic>)['theme'] as String?);
-        } on TrackFlowApiException catch (error) {
-          if (error.statusCode == 401) {
-            await _api.clearSession();
-          } else {
-            _user = await _api.cachedUser();
-            if (_user == null) rethrow;
-          }
-        }
-      } else {
-        _user = await _api.cachedUser();
-      }
-      final preferences = await preferencesFuture;
-      _showOnboarding =
-          _user == null && !(preferences.getBool('onboarded') ?? false);
-    } on TrackFlowApiException catch (error) {
-      _startupError = error.message;
+      _user = await _api.initializeLocal();
+      final response = await _api.settings();
+      _themeMode = _parseThemeMode(
+          (response['settings'] as Map<String, dynamic>)['theme'] as String?);
     } catch (error) {
-      _startupError = 'Could not open TrackFlow. Please try again.';
+      _startupError = 'Could not open local TrackFlow storage: $error';
     }
     if (mounted) setState(() => _loading = false);
-  }
-
-  Future<void> _completeOnboarding() async {
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.setBool('onboarded', true);
-    if (mounted) setState(() => _showOnboarding = false);
-  }
-
-  void _signIn(TrackFlowUser user) {
-    setState(() {
-      _user = user;
-      _showOnboarding = false;
-      _startupError = null;
-    });
-    _loadAccountSettings();
-  }
-
-  Future<void> _loadAccountSettings() async {
-    try {
-      final response = await _api.settings();
-      if (!mounted) return;
-      setState(() {
-        _themeMode = _parseThemeMode(
-            (response['settings'] as Map<String, dynamic>)['theme'] as String?);
-        _user =
-            TrackFlowUser.fromJson(response['user'] as Map<String, dynamic>);
-      });
-    } on TrackFlowApiException catch (error) {
-      if (mounted) setState(() => _startupError = error.message);
-    }
   }
 
   ThemeMode _parseThemeMode(String? value) => switch (value) {
@@ -131,16 +78,28 @@ class _TrackFlowAppState extends State<TrackFlowApp> {
                     onProfileUpdated: _updateUser,
                     onThemeChanged: _updateTheme,
                   )
-                : _showOnboarding
-                    ? OnboardingScreen(onDone: _completeOnboarding)
-                    : AuthScreen(
-                        api: _api,
-                        startupError: _startupError,
-                        onSignedIn: _signIn,
-                        onRetry: () {
-                          setState(() => _loading = true);
-                          _initialize();
-                        },
-                      ),
+                : _startupError != null
+                    ? Scaffold(
+                        body: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(_startupError!, textAlign: TextAlign.center),
+                                const SizedBox(height: 12),
+                                FilledButton(
+                                  onPressed: () {
+                                    setState(() => _loading = true);
+                                    _initialize();
+                                  },
+                                  child: const Text('Try again'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SplashScreen(),
       );
 }

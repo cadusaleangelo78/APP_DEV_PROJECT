@@ -1034,7 +1034,7 @@ class _HomeScreenState extends State<HomeScreen> {
     String? type,
     TrackFlowWallet? wallet,
   }) async {
-    if (widget.api.isOffline) {
+    if (widget.api.isReadOnlyOffline) {
       _message('Offline mode is read-only. Reconnect to change your finances.');
       return;
     }
@@ -1068,7 +1068,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openWallet({TrackFlowWallet? wallet}) async {
-    if (widget.api.isOffline) {
+    if (widget.api.isReadOnlyOffline) {
       _message('Offline mode is read-only. Reconnect to change your finances.');
       return;
     }
@@ -1089,7 +1089,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _deleteTransaction(TrackFlowTransaction transaction) async {
-    if (widget.api.isOffline) {
+    if (widget.api.isReadOnlyOffline) {
       _message('Offline mode is read-only. Reconnect to change your finances.');
       return;
     }
@@ -1106,7 +1106,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _deleteWallet(TrackFlowWallet wallet) async {
-    if (widget.api.isOffline) {
+    if (widget.api.isReadOnlyOffline) {
       _message('Offline mode is read-only. Reconnect to change your finances.');
       return;
     }
@@ -1210,11 +1210,12 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
             ],
           ),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: widget.onSignOut,
-            icon: const Icon(Icons.logout_rounded, size: 19),
-          ),
+          if (!widget.api.localOnly)
+            IconButton(
+              tooltip: 'Sign out',
+              onPressed: widget.onSignOut,
+              icon: const Icon(Icons.logout_rounded, size: 19),
+            ),
           const SizedBox(width: 5)
         ],
       ),
@@ -1273,7 +1274,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       floatingActionButton: _tab < 2 && !detail
-          && !widget.api.isOffline
+          && !widget.api.isReadOnlyOffline
           ? FloatingActionButton.extended(
               onPressed: () => _openTransaction(),
               icon: const Icon(Icons.add_rounded),
@@ -1287,13 +1288,15 @@ class _HomeScreenState extends State<HomeScreen> {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         color: mint,
-        child: const Row(
+        child: Row(
           children: [
             Icon(Icons.cloud_off_outlined, color: greenDark, size: 18),
             SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Offline: showing saved data. Sign in and sync once online to enable offline viewing.',
+                widget.api.localOnly
+                    ? 'Local-only: changes are saved securely on this device.'
+                    : 'Offline: showing saved data. Connect to sync changes.',
                 style: TextStyle(color: greenDark, fontSize: 12),
               ),
             ),

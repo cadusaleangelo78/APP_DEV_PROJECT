@@ -6,6 +6,49 @@ import 'package:http/testing.dart';
 import 'package:trackflow/api.dart';
 
 void main() {
+  test('local-only mode saves wallets and transactions without a server',
+      () async {
+    final storage = _MemoryTrackFlowStorage();
+    final api = TrackFlowApi(
+      client: MockClient((_) async {
+        throw http.ClientException('Local mode must not make requests.');
+      }),
+      storage: storage,
+      localOnly: true,
+    );
+    final user = await api.initializeLocal();
+    expect(user.fullName, 'My Profile');
+    expect(api.isOffline, isTrue);
+    expect(api.isReadOnlyOffline, isFalse);
+
+    await api.saveWallet({
+      'name': 'Everyday',
+      'bankName': 'Everyday',
+      'type': 'cash',
+      'initialBalance': 100,
+    });
+    await api.saveTransaction({
+      'walletId': 1,
+      'type': 'expense',
+      'amount': 12.50,
+      'description': 'Lunch',
+      'date': '2026-12-02',
+      'category': 'Food',
+    });
+
+    final summary = await api.summary();
+    expect(summary['expenses'], 1250);
+    expect(summary['balance'], 8750);
+    expect((await api.transactions()).single.description, 'Lunch');
+
+    final reopened = TrackFlowApi(storage: storage, localOnly: true);
+    await reopened.initializeLocal();
+    expect((await reopened.transactions()).single.amount, 1250);
+    expect((await reopened.summary())['balance'], 8750);
+    await api.dispose();
+    await reopened.dispose();
+  });
+
   test('restores cached account data when authenticated requests go offline',
       () async {
     final storage = _MemoryTrackFlowStorage();

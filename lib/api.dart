@@ -35,6 +35,7 @@ class TrackFlowApi {
     http.Client? client,
     TrackFlowStorage? storage,
     String? baseUrl,
+    this.localOnly = false,
   })  : _client = client ?? http.Client(),
         _storage = storage ?? FlutterTrackFlowStorage(),
         baseUrl = baseUrl ??
@@ -46,12 +47,114 @@ class TrackFlowApi {
   final http.Client _client;
   final TrackFlowStorage _storage;
   final String baseUrl;
+  final bool localOnly;
   String? _token;
   String? _cacheUserId;
   bool _isOffline = false;
+  Map<String, dynamic>? _localData;
 
   bool get hasSession => _token != null;
-  bool get isOffline => _isOffline;
+  bool get isOffline => localOnly || _isOffline;
+  bool get isReadOnlyOffline => !localOnly && _isOffline;
+
+  static const _localStorageKey = 'trackflow_local_data';
+  static const _defaultSettings = <String, dynamic>{
+    'transactionNotifications': true,
+    'incomeNotifications': true,
+    'expenseNotifications': true,
+    'budgetReminders': true,
+    'monthlySummaries': true,
+    'securityNotifications': true,
+    'theme': 'system',
+  };
+
+  Future<TrackFlowUser> initializeLocal() async {
+    if (!localOnly) {
+      throw StateError('Local initialization requires localOnly mode.');
+    }
+    final stored = await _storage.read(key: _localStorageKey);
+    if (stored == null) {
+      _localData = {
+        'user': {
+          'id': 1,
+          'fullName': 'My Profile',
+          'username': 'local_user',
+          'email': 'local@device.invalid',
+          'phone': '0000000',
+        },
+        'settings': Map<String, dynamic>.from(_defaultSettings),
+        'wallets': <Map<String, dynamic>>[],
+        'transactions': <Map<String, dynamic>>[],
+        'notifications': <Map<String, dynamic>>[],
+        'nextWalletId': 1,
+        'nextTransactionId': 1,
+        'nextNotificationId': 1,
+      };
+      await _saveLocal();
+    } else {
+      _localData = jsonDecode(stored) as Map<String, dynamic>;
+    }
+    _isOffline = true;
+    return TrackFlowUser.fromJson(
+        _localData!['user'] as Map<String, dynamic>);
+  }
+
+  Map<String, dynamic> get _local {
+    final data = _localData;
+    if (data == null) {
+      throw StateError('Call initializeLocal before using local storage.');
+    }
+    return data;
+  }
+
+  Future<void> _saveLocal() async {
+    await _storage.write(
+      key: _localStorageKey,
+      value: jsonEncode(_local),
+    );
+  }
+
+  List<Map<String, dynamic>> get _localWallets =>
+      (_local['wallets'] as List<dynamic>).cast<Map<String, dynamic>>();
+
+  List<Map<String, dynamic>> get _localTransactions =>
+      (_local['transactions'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+
+  List<Map<String, dynamic>> get _localNotifications =>
+      (_local['notifications'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+
+  Map<String, dynamic> _walletWithBalance(Map<String, dynamic> wallet) {
+    final transactions =
+        _localTransactions.where((item) => item['walletId'] == wallet['id']);
+    final balance = transactions.fold<int>(
+      (wallet['initialBalance'] as num).toInt(),
+      (total, item) => total +
+          ((item['type'] == 'income' ? 1 : -1) *
+              (item['amount'] as num).toInt()),
+    );
+    return {...wallet, 'balance': balance};
+  }
+
+  Map<String, dynamic> _localSummary() {
+    final transactions = _localTransactions;
+    final income = transactions
+        .where((item) => item['type'] == 'income')
+        .fold<int>(0, (total, item) => total + (item['amount'] as int));
+    final expenses = transactions
+        .where((item) => item['type'] == 'expense')
+        .fold<int>(0, (total, item) => total + (item['amount'] as int));
+    final wallets = _localWallets.map(_walletWithBalance).toList();
+    return {
+      'income': income,
+      'expenses': expenses,
+      'balance': wallets.fold<int>(
+          0, (total, wallet) => total + (wallet['balance'] as int)),
+      'wallets': wallets,
+      'recent': transactions.take(6).toList(),
+    };
+  }
 
   Future<void> restoreSession() async {
     _token = await _storage.read(key: 'session_token');
@@ -202,6 +305,7 @@ class TrackFlowApi {
   }
 
   Future<TrackFlowUser?> currentUser() async {
+    if (localOnly) return TrackFlowUser.fromJson(_local['user'] as Map<String, dynamic>);
     if (_token == null) return null;
     try {
       final response = await _request('/auth/me', authenticated: true);
@@ -215,15 +319,20 @@ class TrackFlowApi {
     }
   }
 
-  Future<TrackFlowUser> login(String login, String password) async =>
-      _saveSession(await _request('/auth/login',
-          method: 'POST', body: {'login': login, 'password': password}));
+  Future<TrackFlowUser> login(String login, String password) async {
+    if (localOnly) return initializeLocal();
+    return _saveSession(await _request('/auth/login',
+        method: 'POST', body: {'login': login, 'password': password}));
+  }
 
-  Future<TrackFlowUser> register(Map<String, dynamic> values) async =>
-      _saveSession(
-          await _request('/auth/register', method: 'POST', body: values));
+  Future<TrackFlowUser> register(Map<String, dynamic> values) async {
+    if (localOnly) return initializeLocal();
+    return _saveSession(
+        await _request('/auth/register', method: 'POST', body: values));
+  }
 
   Future<void> logout() async {
+    if (localOnly) return;
     try {
       await _request('/auth/logout',
           method: 'POST', body: {}, authenticated: true);
@@ -233,6 +342,7 @@ class TrackFlowApi {
   }
 
   Future<void> clearSession() async {
+    if (localOnly) return;
     _token = null;
     _cacheUserId = null;
     _isOffline = false;
@@ -252,10 +362,17 @@ class TrackFlowApi {
         method: 'POST', body: {'email': email, 'password': password});
   }
 
-  Future<Map<String, dynamic>> summary() =>
-      _request('/summary', authenticated: true);
+  Future<Map<String, dynamic>> summary() async {
+    if (localOnly) return _localSummary();
+    return _request('/summary', authenticated: true);
+  }
 
   Future<List<TrackFlowTransaction>> transactions() async {
+    if (localOnly) {
+      return _localTransactions
+          .map(TrackFlowTransaction.fromJson)
+          .toList(growable: false);
+    }
     final response = await _request('/transactions', authenticated: true);
     return (response['transactions'] as List<dynamic>)
         .map((item) =>
@@ -263,14 +380,55 @@ class TrackFlowApi {
         .toList();
   }
 
-  Future<Map<String, dynamic>> reports(String month) =>
-      _request('/reports?month=${Uri.encodeQueryComponent(month)}',
-          authenticated: true);
+  Future<Map<String, dynamic>> reports(String month) async {
+    if (localOnly) {
+      final selected = _localTransactions.where((item) {
+        final date = item['date'] as String;
+        return date.startsWith(month);
+      }).toList();
+      final totals = <String, int>{'income': 0, 'expenses': 0};
+      final categoryBreakdown = <String, int>{};
+      for (final item in selected) {
+        final type = item['type'] as String;
+        totals[type == 'income' ? 'income' : 'expenses'] =
+            totals[type == 'income' ? 'income' : 'expenses']! +
+                (item['amount'] as int);
+        if (type == 'expense') {
+          final category = item['category'] as String;
+          categoryBreakdown[category] =
+              (categoryBreakdown[category] ?? 0) + (item['amount'] as int);
+        }
+      }
+      return {
+        'month': month,
+        'totals': totals,
+        'categoryBreakdown': categoryBreakdown.entries
+            .map((entry) => {'category': entry.key, 'amount': entry.value})
+            .toList(),
+        'months': <Map<String, dynamic>>[],
+        'week': {'income': 0, 'expenses': 0},
+      };
+    }
+    return _request('/reports?month=${Uri.encodeQueryComponent(month)}',
+        authenticated: true);
+  }
 
-  Future<Map<String, dynamic>> settings() =>
-      _request('/settings', authenticated: true);
+  Future<Map<String, dynamic>> settings() async {
+    if (localOnly) {
+      return {
+        'user': Map<String, dynamic>.from(_local['user'] as Map),
+        'settings': Map<String, dynamic>.from(_local['settings'] as Map),
+      };
+    }
+    return _request('/settings', authenticated: true);
+  }
 
   Future<Map<String, dynamic>> saveSettings(Map<String, dynamic> values) async {
+    if (localOnly) {
+      (_local['settings'] as Map<String, dynamic>).addAll(values);
+      await _saveLocal();
+      return {'settings': Map<String, dynamic>.from(_local['settings'] as Map)};
+    }
     final response = await _request('/settings',
         method: 'PATCH', body: values, authenticated: true);
     final cached = await _readCachedResponse('/settings');
@@ -282,6 +440,12 @@ class TrackFlowApi {
   }
 
   Future<TrackFlowUser> saveProfile(Map<String, dynamic> values) async {
+    if (localOnly) {
+      final user = _local['user'] as Map<String, dynamic>;
+      user.addAll(values);
+      await _saveLocal();
+      return TrackFlowUser.fromJson(Map<String, dynamic>.from(user));
+    }
     final response = await _request('/profile',
         method: 'PATCH', body: values, authenticated: true);
     final user =
@@ -296,41 +460,90 @@ class TrackFlowApi {
 
   Future<void> changePassword(
       String currentPassword, String newPassword) async {
+    if (localOnly) {
+      throw const TrackFlowApiException(
+          'Password accounts are not used in local-only mode.');
+    }
     await _request('/change-password',
         method: 'POST',
         body: {'currentPassword': currentPassword, 'newPassword': newPassword},
         authenticated: true);
   }
 
-  Future<List<dynamic>> sessions() async =>
-      (await _request('/sessions', authenticated: true))['sessions']
-          as List<dynamic>;
+  Future<List<dynamic>> sessions() async {
+    if (localOnly) return <dynamic>[];
+    return (await _request('/sessions', authenticated: true))['sessions']
+        as List<dynamic>;
+  }
 
   Future<void> deleteAccount(String password) async {
+    if (localOnly) {
+      _local['wallets'] = <Map<String, dynamic>>[];
+      _local['transactions'] = <Map<String, dynamic>>[];
+      _local['notifications'] = <Map<String, dynamic>>[];
+      await _saveLocal();
+      return;
+    }
     await _request('/account',
         method: 'DELETE', body: {'password': password}, authenticated: true);
     await clearSession();
   }
 
   Future<void> submitFeedback(String message) async {
+    if (localOnly) {
+      throw const TrackFlowApiException(
+          'Feedback submission requires an internet connection.');
+    }
     await _request('/feedback',
         method: 'POST', body: {'message': message}, authenticated: true);
   }
 
-  Future<Map<String, dynamic>> notifications() =>
-      _request('/notifications', authenticated: true);
+  Future<Map<String, dynamic>> notifications() async {
+    if (localOnly) {
+      final notifications = _localNotifications;
+      return {
+        'notifications': notifications,
+        'unread': notifications
+            .where((item) => (item['isRead'] as int) == 0)
+            .length,
+      };
+    }
+    return _request('/notifications', authenticated: true);
+  }
 
   Future<void> markNotificationRead(int id) async {
+    if (localOnly) {
+      final item = _localNotifications.firstWhere((item) => item['id'] == id);
+      item['isRead'] = 1;
+      await _saveLocal();
+      return;
+    }
     await _request('/notifications/$id/read',
         method: 'PATCH', body: {}, authenticated: true);
   }
 
   Future<void> markAllNotificationsRead() async {
+    if (localOnly) {
+      for (final item in _localNotifications) {
+        item['isRead'] = 1;
+      }
+      await _saveLocal();
+      return;
+    }
     await _request('/notifications/read-all',
         method: 'PATCH', body: {}, authenticated: true);
   }
 
   Future<void> deleteNotification(int? id) async {
+    if (localOnly) {
+      if (id == null) {
+        _local['notifications'] = <Map<String, dynamic>>[];
+      } else {
+        _localNotifications.removeWhere((item) => item['id'] == id);
+      }
+      await _saveLocal();
+      return;
+    }
     await _request(id == null ? '/notifications' : '/notifications/$id',
         method: 'DELETE', authenticated: true);
   }
@@ -339,6 +552,41 @@ class TrackFlowApi {
     Map<String, dynamic> values, {
     int? id,
   }) async {
+    if (localOnly) {
+      final walletId = (values['walletId'] as num?)?.toInt();
+      final wallet = _localWallets
+          .where((item) => item['id'] == walletId)
+          .firstOrNull;
+      if (wallet == null) {
+        throw const TrackFlowApiException('Choose one of your wallets.');
+      }
+      final amount = num.tryParse('${values['amount']}');
+      if (amount == null || amount <= 0) {
+        throw const TrackFlowApiException('Enter an amount greater than zero.');
+      }
+      final transaction = <String, dynamic>{
+        'id': id ?? _local['nextTransactionId'],
+        'walletId': walletId,
+        'type': values['type'],
+        'amount': (amount * 100).round(),
+        'description': values['description'],
+        'date': values['date'],
+        'category': values['category'],
+        'walletName': wallet['name'],
+      };
+      if (id == null) {
+        _localTransactions.insert(0, transaction);
+        _local['nextTransactionId'] = (_local['nextTransactionId'] as int) + 1;
+      } else {
+        final index = _localTransactions.indexWhere((item) => item['id'] == id);
+        if (index < 0) {
+          throw const TrackFlowApiException('Transaction not found.');
+        }
+        _localTransactions[index] = transaction;
+      }
+      await _saveLocal();
+      return;
+    }
     await _request(id == null ? '/transactions' : '/transactions/$id',
         method: id == null ? 'POST' : 'PATCH',
         body: values,
@@ -346,10 +594,39 @@ class TrackFlowApi {
   }
 
   Future<void> deleteTransaction(int id) async {
+    if (localOnly) {
+      _localTransactions.removeWhere((item) => item['id'] == id);
+      await _saveLocal();
+      return;
+    }
     await _request('/transactions/$id', method: 'DELETE', authenticated: true);
   }
 
   Future<void> saveWallet(Map<String, dynamic> values, {int? id}) async {
+    if (localOnly) {
+      final balance = num.tryParse('${values['initialBalance']}') ?? 0;
+      final wallet = <String, dynamic>{
+        'id': id ?? _local['nextWalletId'],
+        'name': values['name'],
+        'bankName': values['bankName'] ?? values['name'],
+        'cardholderName': values['cardholderName'] ?? '',
+        'cardColor': values['cardColor'] ?? '#347F71',
+        'type': values['type'],
+        'initialBalance': (balance * 100).round(),
+        'lastFour': values['lastFour'],
+        'createdAt': DateTime.now().toIso8601String(),
+      };
+      if (id == null) {
+        _localWallets.insert(0, wallet);
+        _local['nextWalletId'] = (_local['nextWalletId'] as int) + 1;
+      } else {
+        final index = _localWallets.indexWhere((item) => item['id'] == id);
+        if (index < 0) throw const TrackFlowApiException('Wallet not found.');
+        _localWallets[index] = wallet;
+      }
+      await _saveLocal();
+      return;
+    }
     await _request(id == null ? '/wallets' : '/wallets/$id',
         method: id == null ? 'POST' : 'PATCH',
         body: values,
@@ -357,6 +634,15 @@ class TrackFlowApi {
   }
 
   Future<void> deleteWallet(int id) async {
+    if (localOnly) {
+      if (_localTransactions.any((item) => item['walletId'] == id)) {
+        throw const TrackFlowApiException(
+            'This wallet has transaction history. Remove or move its transactions first.');
+      }
+      _localWallets.removeWhere((item) => item['id'] == id);
+      await _saveLocal();
+      return;
+    }
     await _request('/wallets/$id', method: 'DELETE', authenticated: true);
   }
 

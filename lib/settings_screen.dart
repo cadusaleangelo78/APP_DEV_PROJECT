@@ -66,7 +66,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       };
 
   Future<void> _updateSetting(String key, dynamic value) async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     final old = _settings[key];
     setState(() => _settings[key] = value);
     try {
@@ -90,7 +90,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _editProfile() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     final updated = await Navigator.of(context).push<TrackFlowUser>(
       MaterialPageRoute(
         builder: (_) => _ProfileEditPage(api: widget.api, user: _user),
@@ -104,7 +104,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _changePassword() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => _ChangePasswordPage(api: widget.api)),
     );
@@ -112,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _deleteAccount() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     final passwordController = TextEditingController();
     final password = await showDialog<String>(
       context: context,
@@ -153,7 +153,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _sessions() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     try {
       final sessions = await widget.api.sessions();
       if (!mounted) return;
@@ -191,7 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _feedback() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     final result = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => _FeedbackPage(api: widget.api)),
     );
@@ -212,8 +212,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               color: mint,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: const Text(
-              'Offline: showing saved settings. Sign in and sync once online to view them offline.',
+            child: Text(
+              widget.api.localOnly
+                  ? 'Local-only: your profile and preferences stay on this device.'
+                  : 'Offline: showing saved settings. Connect to sync changes.',
               style: TextStyle(color: greenDark, fontSize: 12),
             ),
           ),
@@ -268,26 +270,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        _group('ACCOUNT & SECURITY', [
+        _group(widget.api.localOnly ? 'LOCAL PROFILE' : 'ACCOUNT & SECURITY', [
           _entry(Icons.person_outline, 'Account information',
-              subtitle: 'Name, username, email, phone, profile photo',
-              onTap: _editProfile,
-              requiresOnline: true),
-          _entry(Icons.lock_outline, 'Change password',
-              subtitle: 'Confirm your current password first',
-              onTap: _changePassword,
-              requiresOnline: true),
-          _entry(Icons.devices_outlined, 'Active login sessions',
-              subtitle: 'Review session expiry',
-              onTap: _sessions,
-              requiresOnline: true),
+              subtitle: widget.api.localOnly
+                  ? 'Edit the profile stored on this device'
+                  : 'Name, username, email, phone, profile photo',
+              onTap: _editProfile),
+          if (!widget.api.localOnly) ...[
+            _entry(Icons.lock_outline, 'Change password',
+                subtitle: 'Confirm your current password first',
+                onTap: _changePassword,
+                requiresOnline: true),
+            _entry(Icons.devices_outlined, 'Active login sessions',
+                subtitle: 'Review session expiry',
+                onTap: _sessions,
+                requiresOnline: true),
+          ],
           _entry(Icons.privacy_tip_outlined, 'Privacy information',
               onTap: () => _openArticle('Privacy Policy', _privacyText)),
-          _entry(Icons.logout_rounded, 'Log out', onTap: widget.onSignOut),
-          _entry(Icons.delete_outline, 'Delete account',
-              color: expenseColor,
-              onTap: _deleteAccount,
-              requiresOnline: true),
+          if (!widget.api.localOnly) ...[
+            _entry(Icons.logout_rounded, 'Log out', onTap: widget.onSignOut),
+            _entry(Icons.delete_outline, 'Delete account',
+                color: expenseColor,
+                onTap: _deleteAccount,
+                requiresOnline: true),
+          ],
         ]),
         const SizedBox(height: 12),
         _group('NOTIFICATIONS', [
@@ -309,7 +316,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ButtonSegment(value: 'system', label: Text('System')),
               ],
               selected: {_settings['theme'] as String? ?? 'system'},
-              onSelectionChanged: widget.api.isOffline
+              onSelectionChanged: widget.api.isReadOnlyOffline
                   ? null
                   : (selected) => _updateSetting('theme', selected.first),
             ),
@@ -324,13 +331,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _openArticle('Terms and Conditions', _termsText)),
           _entry(Icons.shield_outlined, 'Privacy policy',
               onTap: () => _openArticle('Privacy Policy', _privacyText)),
-          _entry(Icons.mail_outline, 'Contact and support',
-              subtitle: 'support@trackflow.app · Send feedback',
-              onTap: _feedback,
-              requiresOnline: true),
-          _entry(Icons.rate_review_outlined, 'Submit feedback',
-              onTap: _feedback,
-              requiresOnline: true),
+          if (!widget.api.localOnly) ...[
+            _entry(Icons.mail_outline, 'Contact and support',
+                subtitle: 'support@trackflow.app · Send feedback',
+                onTap: _feedback,
+                requiresOnline: true),
+            _entry(Icons.rate_review_outlined, 'Submit feedback',
+                onTap: _feedback, requiresOnline: true),
+          ],
         ]),
         const SizedBox(height: 10),
         const Text(
@@ -375,15 +383,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             : Text(subtitle,
                 style: const TextStyle(color: muted, fontSize: 10)),
         trailing: const Icon(Icons.chevron_right, size: 18, color: muted),
-        onTap: widget.api.isOffline && requiresOnline ? null : onTap,
+        onTap: widget.api.isReadOnlyOffline && requiresOnline ? null : onTap,
       );
 
   Widget _toggle(String title, String key) => SwitchListTile(
         dense: true,
         title: Text(title, style: const TextStyle(color: ink, fontSize: 12)),
         value: _settings[key] as bool? ?? true,
-        onChanged:
-            widget.api.isOffline ? null : (value) => _updateSetting(key, value),
+        onChanged: widget.api.isReadOnlyOffline
+            ? null
+            : (value) => _updateSetting(key, value),
         activeThumbColor: green,
       );
 
@@ -435,7 +444,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   Future<void> _markAll() async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     try {
       await widget.api.markAllNotificationsRead();
       await _load();
@@ -445,7 +454,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   }
 
   Future<void> _delete(int? id) async {
-    if (widget.api.isOffline) return;
+    if (widget.api.isReadOnlyOffline) return;
     try {
       await widget.api.deleteNotification(id);
       await _load();
@@ -460,11 +469,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
           title: const Text('Notifications'),
           actions: [
             TextButton(
-                onPressed: widget.api.isOffline ? null : _markAll,
+                onPressed: widget.api.isReadOnlyOffline ? null : _markAll,
                 child: const Text('Mark all read')),
             IconButton(
                 tooltip: 'Clear all',
-                onPressed: widget.api.isOffline ? null : () => _delete(null),
+                onPressed:
+                    widget.api.isReadOnlyOffline ? null : () => _delete(null),
                 icon: const Icon(Icons.delete_sweep_outlined)),
           ],
         ),
@@ -478,7 +488,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         const Padding(
                           padding: EdgeInsets.all(12),
                           child: Text(
-                            'Offline: saved notifications are read-only.',
+                            'Notifications are stored on this device.',
                             style: TextStyle(color: greenDark, fontSize: 12),
                           ),
                         ),
@@ -486,55 +496,61 @@ class _NotificationsPageState extends State<NotificationsPage> {
                         child: _items.isEmpty
                             ? const Center(child: Text('You’re all caught up.'))
                             : ListView.separated(
-                        padding: const EdgeInsets.all(14),
-                        itemCount: _items.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final item = _items[index] as Map<String, dynamic>;
-                          final id = item['id'] as int;
-                          return SurfaceCard(
-                            padding: const EdgeInsets.symmetric(vertical: 5),
-                            child: ListTile(
-                              leading: Icon(
-                                (item['isRead'] as int) == 1
-                                    ? Icons.notifications_none
-                                    : Icons.notifications_active_outlined,
-                                color: green,
+                                padding: const EdgeInsets.all(14),
+                                itemCount: _items.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 8),
+                                itemBuilder: (context, index) {
+                                  final item =
+                                      _items[index] as Map<String, dynamic>;
+                                  final id = item['id'] as int;
+                                  return SurfaceCard(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 5),
+                                    child: ListTile(
+                                      leading: Icon(
+                                        (item['isRead'] as int) == 1
+                                            ? Icons.notifications_none
+                                            : Icons
+                                                .notifications_active_outlined,
+                                        color: green,
+                                      ),
+                                      title: Text(item['title'] as String,
+                                          style: const TextStyle(
+                                              color: ink,
+                                              fontWeight: FontWeight.w700)),
+                                      subtitle: Text(
+                                          '${item['message']}\n${item['createdAt']}',
+                                          style: const TextStyle(
+                                              color: muted, fontSize: 11)),
+                                      isThreeLine: true,
+                                      trailing: widget.api.isReadOnlyOffline
+                                          ? null
+                                          : IconButton(
+                                              tooltip: 'Delete notification',
+                                              onPressed: () => _delete(id),
+                                              icon: const Icon(Icons.close,
+                                                  size: 18),
+                                            ),
+                                      onTap: widget.api.isReadOnlyOffline ||
+                                              (item['isRead'] as int) == 1
+                                          ? null
+                                          : () async {
+                                              try {
+                                                await widget.api
+                                                    .markNotificationRead(id);
+                                                await _load();
+                                              } on TrackFlowApiException catch (error) {
+                                                if (mounted) {
+                                                  setState(() =>
+                                                      _error = error.message);
+                                                }
+                                              }
+                                            },
+                                    ),
+                                  );
+                                },
                               ),
-                              title: Text(item['title'] as String,
-                                  style: const TextStyle(
-                                      color: ink, fontWeight: FontWeight.w700)),
-                              subtitle: Text(
-                                  '${item['message']}\n${item['createdAt']}',
-                                  style: const TextStyle(
-                                      color: muted, fontSize: 11)),
-                              isThreeLine: true,
-                              trailing: widget.api.isOffline
-                                  ? null
-                                  : IconButton(
-                                tooltip: 'Delete notification',
-                                onPressed: () => _delete(id),
-                                icon: const Icon(Icons.close, size: 18),
-                              ),
-                              onTap: widget.api.isOffline ||
-                                      (item['isRead'] as int) == 1
-                                  ? null
-                                  : () async {
-                                      try {
-                                        await widget.api
-                                            .markNotificationRead(id);
-                                        await _load();
-                                      } on TrackFlowApiException catch (error) {
-                                        if (mounted) {
-                                          setState(
-                                              () => _error = error.message);
-                                        }
-                                      }
-                                    },
-                            ),
-                          );
-                        },
-                      ),
                       ),
                     ],
                   ),
