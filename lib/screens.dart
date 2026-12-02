@@ -313,6 +313,14 @@ class _AuthScreenState extends State<AuthScreen> {
   String? _developmentCode;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.api.localOnly && !widget.api.hasLocalAccount) {
+      _stage = _AuthStage.register;
+    }
+  }
+
+  @override
   void dispose() {
     _fullName.dispose();
     _username.dispose();
@@ -527,6 +535,8 @@ class _AuthScreenState extends State<AuthScreen> {
                             Text(
                               registration
                                   ? 'Your money story starts with a few details.'
+                                  : widget.api.localOnly && !forgot
+                                      ? 'Sign in to your profile stored on this device.'
                                   : _stage == _AuthStage.forgotCode
                                       ? 'Enter the six-digit verification code.'
                                       : _stage == _AuthStage.newPassword
@@ -751,7 +761,8 @@ class _AuthScreenState extends State<AuthScreen> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            if (_stage == _AuthStage.login)
+                            if (_stage == _AuthStage.login &&
+                                !widget.api.localOnly)
                               Center(
                                 child: TextButton(
                                   onPressed: () =>

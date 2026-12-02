@@ -49,6 +49,48 @@ void main() {
     await reopened.dispose();
   });
 
+  test('local registration and sign-in work without network access',
+      () async {
+    final storage = _MemoryTrackFlowStorage();
+    final api = TrackFlowApi(
+      client: MockClient((_) async {
+        throw http.ClientException('Local authentication must not connect.');
+      }),
+      storage: storage,
+      localOnly: true,
+    );
+    await api.initializeLocal();
+    expect(api.hasLocalAccount, isFalse);
+
+    final registered = await api.register({
+      'fullName': 'Local User',
+      'username': 'local_user',
+      'email': 'local@example.test',
+      'phone': '1234567890',
+      'password': 'correct horse battery',
+      'dateOfBirth': '1995-01-01',
+    });
+    expect(registered.email, 'local@example.test');
+    expect(await api.currentUser(), isNotNull);
+    expect(api.hasLocalAccount, isTrue);
+    await api.logout();
+    expect(await api.currentUser(), isNull);
+
+    final reopened = TrackFlowApi(storage: storage, localOnly: true);
+    await reopened.initializeLocal();
+    expect(await reopened.currentUser(), isNull);
+    expect(
+      (await reopened.login('LOCAL_USER', 'correct horse battery')).username,
+      'local_user',
+    );
+    await expectLater(
+      reopened.login('local_user', 'incorrect password'),
+      throwsA(isA<TrackFlowApiException>()),
+    );
+    await api.dispose();
+    await reopened.dispose();
+  });
+
   test('restores cached account data when authenticated requests go offline',
       () async {
     final storage = _MemoryTrackFlowStorage();

@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
@@ -56,8 +59,11 @@ class TrackFlowApi {
   bool get hasSession => _token != null;
   bool get isOffline => localOnly || _isOffline;
   bool get isReadOnlyOffline => !localOnly && _isOffline;
+  bool get hasLocalAccount => localOnly && _localData?['credentials'] != null;
 
   static const _localStorageKey = 'trackflow_local_data';
+  static const _localSessionKey = 'trackflow_local_session';
+  static const _passwordIterations = 60000;
   static const _defaultSettings = <String, dynamic>{
     'transactionNotifications': true,
     'incomeNotifications': true,
@@ -95,8 +101,52 @@ class TrackFlowApi {
       _localData = jsonDecode(stored) as Map<String, dynamic>;
     }
     _isOffline = true;
+    _localSessionActive = hasLocalAccount &&
+        await _storage.read(key: _localSessionKey) == 'true';
     return TrackFlowUser.fromJson(
         _localData!['user'] as Map<String, dynamic>);
+  }
+
+  bool _localSessionActive = false;
+
+  Uint8List _deriveLocalPassword(String password, Uint8List salt) {
+    final hmac = Hmac(sha256, utf8.encode(password));
+    var block = hmac.convert([...salt, 0, 0, 0, 1]).bytes;
+    final derived = Uint8List.fromList(block);
+    for (var iteration = 1; iteration < _passwordIterations; iteration++) {
+      block = hmac.convert(block).bytes;
+      for (var index = 0; index < derived.length; index++) {
+        derived[index] ^= block[index];
+      }
+    }
+    return derived;
+  }
+
+  bool _passwordMatches(String password, Map<String, dynamic> credentials) {
+    final salt = base64Url.decode(credentials['salt'] as String);
+    final expected = base64Url.decode(credentials['passwordHash'] as String);
+    final actual = _deriveLocalPassword(password, salt);
+    if (expected.length != actual.length) return false;
+    var difference = 0;
+    for (var index = 0; index < expected.length; index++) {
+      difference |= expected[index] ^ actual[index];
+    }
+    return difference == 0;
+  }
+
+  Future<TrackFlowUser> _activateLocalAccount(
+      Map<String, dynamic> user, String password) async {
+    final salt = Uint8List.fromList(
+        List<int>.generate(16, (_) => Random.secure().nextInt(256)));
+    _local['user'] = user;
+    _local['credentials'] = {
+      'salt': base64Url.encode(salt),
+      'passwordHash': base64Url.encode(_deriveLocalPassword(password, salt)),
+    };
+    _localSessionActive = true;
+    await _saveLocal();
+    await _storage.write(key: _localSessionKey, value: 'true');
+    return TrackFlowUser.fromJson(Map<String, dynamic>.from(user));
   }
 
   Map<String, dynamic> get _local {
@@ -305,7 +355,11 @@ class TrackFlowApi {
   }
 
   Future<TrackFlowUser?> currentUser() async {
-    if (localOnly) return TrackFlowUser.fromJson(_local['user'] as Map<String, dynamic>);
+    if (localOnly) {
+      if (!_localSessionActive) return null;
+      return TrackFlowUser.fromJson(
+          Map<String, dynamic>.from(_local['user'] as Map));
+    }
     if (_token == null) return null;
     try {
       final response = await _request('/auth/me', authenticated: true);
@@ -320,19 +374,71 @@ class TrackFlowApi {
   }
 
   Future<TrackFlowUser> login(String login, String password) async {
-    if (localOnly) return initializeLocal();
+    if (localOnly) {
+      if (!hasLocalAccount) {
+        throw const TrackFlowApiException(
+            'Create a local account on this device first.');
+      }
+      final user = _local['user'] as Map<String, dynamic>;
+      if (login.trim().toLowerCase() !=
+              (user['email'] as String).toLowerCase() &&
+          login.trim().toLowerCase() !=
+              (user['username'] as String).toLowerCase()) {
+        throw const TrackFlowApiException(
+            'No local account matches that email or username.');
+      }
+      if (!_passwordMatches(
+          password, _local['credentials'] as Map<String, dynamic>)) {
+        throw const TrackFlowApiException('The password is incorrect.');
+      }
+      _localSessionActive = true;
+      await _storage.write(key: _localSessionKey, value: 'true');
+      return TrackFlowUser.fromJson(Map<String, dynamic>.from(user));
+    }
     return _saveSession(await _request('/auth/login',
         method: 'POST', body: {'login': login, 'password': password}));
   }
 
   Future<TrackFlowUser> register(Map<String, dynamic> values) async {
-    if (localOnly) return initializeLocal();
+    if (localOnly) {
+      final fullName = (values['fullName'] as String).trim();
+      final username = (values['username'] as String).trim();
+      final email = (values['email'] as String).trim().toLowerCase();
+      final phone = (values['phone'] as String).trim();
+      final password = values['password'] as String;
+      if (fullName.length < 2 ||
+          !RegExp(r'^[a-zA-Z0-9_]{3,24}$').hasMatch(username) ||
+          !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email) ||
+          phone.length < 7 ||
+          password.length < 8) {
+        throw const TrackFlowApiException(
+            'Check your name, username, email, phone, and password and try again.');
+      }
+      if (hasLocalAccount) {
+        throw const TrackFlowApiException(
+            'A local account already exists on this device. Sign in instead.');
+      }
+      return _activateLocalAccount(
+        {
+          'id': 1,
+          'fullName': fullName,
+          'username': username,
+          'email': email,
+          'phone': phone,
+        },
+        password,
+      );
+    }
     return _saveSession(
         await _request('/auth/register', method: 'POST', body: values));
   }
 
   Future<void> logout() async {
-    if (localOnly) return;
+    if (localOnly) {
+      _localSessionActive = false;
+      await _storage.delete(key: _localSessionKey);
+      return;
+    }
     try {
       await _request('/auth/logout',
           method: 'POST', body: {}, authenticated: true);

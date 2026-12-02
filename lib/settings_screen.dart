@@ -288,8 +288,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
           _entry(Icons.privacy_tip_outlined, 'Privacy information',
               onTap: () => _openArticle('Privacy Policy', _privacyText)),
+          _entry(Icons.logout_rounded,
+              widget.api.localOnly ? 'Sign out of this device' : 'Log out',
+              onTap: widget.onSignOut),
           if (!widget.api.localOnly) ...[
-            _entry(Icons.logout_rounded, 'Log out', onTap: widget.onSignOut),
             _entry(Icons.delete_outline, 'Delete account',
                 color: expenseColor,
                 onTap: _deleteAccount,

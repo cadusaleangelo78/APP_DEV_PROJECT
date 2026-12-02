@@ -23,7 +23,8 @@ The APK is at `build\app\outputs\flutter-apk\app-release.apk`. Transfer it to th
 
 - Wallets, transactions, profile preferences, and notifications are saved in encrypted device storage.
 - Data stays on this device. It is not uploaded, synchronized to other devices, or recoverable if app data is cleared or the app is uninstalled.
-- The first launch creates a local profile. No sign-in or internet is needed.
+- The first launch lets you register a local account, then sign in with it without internet.
+- The local password is stored as a salted password hash in encrypted device storage. Password recovery is not available for local accounts; keep your password safe.
 - The previous server account is separate; its data is not automatically copied to this local profile.
 - Do not enter full card numbers, PINs, CVVs, or banking passwords.
 

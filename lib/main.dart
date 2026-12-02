@@ -32,7 +32,8 @@ class _TrackFlowAppState extends State<TrackFlowApp> {
 
   Future<void> _initialize() async {
     try {
-      _user = await _api.initializeLocal();
+      await _api.initializeLocal();
+      _user = await _api.currentUser();
       final response = await _api.settings();
       _themeMode = _parseThemeMode(
           (response['settings'] as Map<String, dynamic>)['theme'] as String?);
@@ -51,6 +52,13 @@ class _TrackFlowAppState extends State<TrackFlowApp> {
   void _updateTheme(ThemeMode mode) => setState(() => _themeMode = mode);
 
   void _updateUser(TrackFlowUser user) => setState(() => _user = user);
+
+  void _signIn(TrackFlowUser user) {
+    setState(() {
+      _user = user;
+      _startupError = null;
+    });
+  }
 
   Future<void> _signOut() async {
     try {
@@ -100,6 +108,14 @@ class _TrackFlowAppState extends State<TrackFlowApp> {
                           ),
                         ),
                       )
-                    : const SplashScreen(),
+                    : AuthScreen(
+                      api: _api,
+                      onSignedIn: _signIn,
+                      startupError: _startupError,
+                      onRetry: () {
+                        setState(() => _loading = true);
+                        _initialize();
+                      },
+                      ),
       );
 }
